@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SurvLab — Biyoistatistik: Sağkalım (Kaplan–Meier / Log-Rank), ROC/AUC &amp; Güç Analizi</title>
+  <meta name="description" content="Client-side clinical biostatistics workbench: Kaplan-Meier survival curves with Greenwood 95% CI, Mantel-Haenszel Log-Rank test, ROC/AUC with Hanley-McNeil CI, and Schoenfeld trial sample size calculator." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-emblem" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+          <path d="M4 6H9V11H15V16H22" stroke="#1d4ed8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M4 6H12V9H18V12H22" stroke="#be123c" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
+          <line x1="4" y1="21" x2="22" y2="21" stroke="#64748b" stroke-width="1.5" />
+        </svg>
+      </div>
+      <div>
+        <h1>SurvLab</h1>
+        <p class="subtitle">Klinik Biyoistatistik Stüdyosu · Kaplan–Meier / Log-Rank, ROC/AUC &amp; Schoenfeld Örneklem Gücü</p>
+      </div>
+    </div>
+
+    <nav class="module-tabs" role="tablist" aria-label="Biyoistatistik Modülleri">
+      <button type="button" id="tabSurv" class="nav-tab active" role="tab" aria-selected="true">Kaplan–Meier &amp; Log-Rank</button>
+      <button type="button" id="tabRoc" class="nav-tab" role="tab" aria-selected="false">ROC / AUC &amp; Eşik</button>
+      <button type="button" id="tabPower" class="nav-tab" role="tab" aria-selected="false">Örneklem &amp; Güç (Schoenfeld)</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- ================================================================ -->
+    <!-- MODULE 1: KAPLAN-MEIER & LOG-RANK                                -->
+    <!-- ================================================================ -->
+    <section id="paneSurv" class="module-pane">
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="card">
+            <div class="card-head">
+              <h2>1. Kohort Veri Girişi (CSV)</h2>
+              <span class="pill" id="kmCountPill">0 hasta</span>
+            </div>
+            <div class="preset-bar">
+              <select id="survPresetSelect" class="select-full" aria-label="Klinik sağkalım veri seti seçimi">
+                <option value="immuno">Faz III İmmünoterapi vs. Kemoterapi (n=60)</option>
+                <option value="brca">BRCA1/2 Mutant vs. Yabanıl Tip Kohort (n=48)</option>
+                <option value="statin">Kardiyovasküler Statin vs. Plasebo (n=56)</option>
+              </select>
+              <button type="button" id="btnLoadSample" class="btn btn-primary">Örnek Veri Yükle</button>
+            </div>
+            <label class="sr-only" for="survCsvInput">Süre, Olay (1/0) ve Grup CSV verisi</label>
+            <textarea id="survCsvInput" class="code-area" rows="10" spellcheck="false" placeholder="sure, olay(1/0), grup"></textarea>
+            <p class="hint">Biçim: <code>süre, olay (1=olay, 0=sansürlü), grup</code>. En fazla 2 grup karşılaştırılır.</p>
+
+            <div class="toggle-group">
+              <label class="check-row">
+                <input type="checkbox" id="chkKmCi" checked />
+                <span>Greenwood log-log %95 Güven Aralığını (GA) gölgele</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="chkKmCensor" checked />
+                <span>Sansürlü gözlem işaretlerini (+) göster</span>
+              </label>
+            </div>
+
+            <div id="survAlert" class="alert hidden" role="alert"></div>
+            <button type="button" id="btnRunSurv" class="btn btn-run">Kaplan–Meier &amp; Log-Rank Hesapla</button>
+          </div>
+        </aside>
+
+        <section class="content">
+          <div class="kpi-grid">
+            <div class="kpi">
+              <span class="kpi-label">Log-Rank p-Değeri (Mantel–Haenszel)</span>
+              <strong class="kpi-val" id="kpiLogRankP">—</strong>
+              <span class="kpi-sub" id="kpiLogRankChi">χ² = — (df = 1)</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Hazard Ratio (Peto HR)</span>
+              <strong class="kpi-val" id="kpiHR">—</strong>
+              <span class="kpi-sub" id="kpiHRCI">%95 GA: —</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Medyan Sağkalım Süresi</span>
+              <strong class="kpi-val" id="kpiMedian">—</strong>
+              <span class="kpi-sub" id="kpiMedianSub">S(t) = 0.50 kesişimi</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Kısıtlı Ortalama Sağkalım (RMST)</span>
+              <strong class="kpi-val" id="kpiRMST">—</strong>
+              <span class="kpi-sub" id="kpiRMSTDiff">ΔRMST: —</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Kaplan–Meier Sağkalım Eğrileri &amp; Risk Altındaki Hasta Sayısı</h2>
+              <div class="export-row">
+                <button type="button" id="btnKmPNG" class="btn btn-outline btn-sm">PNG İndir</button>
+                <button type="button" id="btnKmCSV" class="btn btn-outline btn-sm">CSV İndir</button>
+              </div>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="kmCanvas" width="880" height="440" aria-label="Kaplan-Meier sağkalım eğrisi ve risk altındaki hasta tablosu"></canvas>
+              <div id="kmTooltip" class="tooltip hidden" role="status"></div>
+            </div>
+            <p class="caption">Basamak eğrileri ürün-limit sağkalım olasılığını, gölgeli bantlar Greenwood log-log %95 güven aralığını, (+) işaretleri sansürlü olguları gösterir.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Grup Bazlı Sağkalım Özeti</h2>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Grup</th>
+                    <th>Toplam (n)</th>
+                    <th>Olay (d)</th>
+                    <th>Sansürlü</th>
+                    <th>Beklenen (E)</th>
+                    <th>Medyan (%95 GA)</th>
+                    <th>RMST</th>
+                  </tr>
+                </thead>
+                <tbody id="kmSummaryBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- MODULE 2: ROC / AUC & DIAGNOSTIC THRESHOLD                       -->
+    <!-- ================================================================ -->
+    <section id="paneRoc" class="module-pane hidden">
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="card">
+            <div class="card-head">
+              <h2>1. Biyobelirteç Veri Girişi (CSV)</h2>
+              <span class="pill" id="rocCountPill">0 olgu</span>
+            </div>
+            <div class="preset-bar">
+              <select id="rocPresetSelect" class="select-full" aria-label="Biyobelirteç veri seti seçimi">
+                <option value="ca199">CA-19-9 Pankreas Biyobelirteci (U/mL)</option>
+                <option value="troponin">hs-Troponin I Akut MI Tanısı (ng/L)</option>
+              </select>
+              <button type="button" id="btnLoadRocSample" class="btn btn-primary">Örnek Veri Yükle</button>
+            </div>
+            <label class="sr-only" for="rocCsvInput">Ölçüm değeri ve tanı (1/0) CSV verisi</label>
+            <textarea id="rocCsvInput" class="code-area" rows="9" spellcheck="false" placeholder="deger, tani(1/0)"></textarea>
+            <p class="hint">Biçim: <code>biyobelirteç_değeri, tanı (1=Hasta, 0=Kontrol)</code></p>
+
+            <div class="divider"></div>
+            <div class="slider-block">
+              <div class="slider-head">
+                <label for="rocCutoffSlider">Tanısal Eşik (Cut-off)</label>
+                <strong id="rocCutoffVal">—</strong>
+              </div>
+              <input type="range" id="rocCutoffSlider" min="0" max="100" step="0.1" value="50" />
+              <button type="button" id="btnSnapYouden" class="btn btn-outline btn-sm" style="width:100%;">Youden J Optimal Eşiğe Sabitle</button>
+            </div>
+
+            <div id="rocAlert" class="alert hidden" role="alert"></div>
+            <button type="button" id="btnRunRoc" class="btn btn-run">ROC Eğrisi &amp; AUC Analizi Yap</button>
+          </div>
+        </aside>
+
+        <section class="content">
+          <div class="kpi-grid">
+            <div class="kpi">
+              <span class="kpi-label">AUC (Hanley–McNeil %95 GA)</span>
+              <strong class="kpi-val" id="kpiAUC">—</strong>
+              <span class="kpi-sub" id="kpiAUCCI">SE = —</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Mann–Whitney p-Değeri</span>
+              <strong class="kpi-val" id="kpiRocP">—</strong>
+              <span class="kpi-sub" id="kpiRocZ">H₀: AUC = 0.50</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Optimal Eşik (Youden J)</span>
+              <strong class="kpi-val" id="kpiYouden">—</strong>
+              <span class="kpi-sub" id="kpiYoudenJ">J = —</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Seçili Eşikte Duyarlılık / Özgüllük</span>
+              <strong class="kpi-val" id="kpiSensSpec">—</strong>
+              <span class="kpi-sub" id="kpiAccF1">Doğruluk: —</span>
+            </div>
+          </div>
+
+          <div class="charts-two">
+            <div class="card">
+              <div class="card-head">
+                <h2>Ampirik ROC Eğrisi</h2>
+                <button type="button" id="btnRocPNG" class="btn btn-outline btn-sm">PNG İndir</button>
+              </div>
+              <div class="canvas-wrap">
+                <canvas id="rocCanvas" width="440" height="360" aria-label="ROC eğrisi"></canvas>
+              </div>
+              <p class="caption">Yeşil yıldız Youden optimal noktasını, kırmızı nokta kaydırıcıdaki mevcut eşiği gösterir.</p>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>Hasta vs. Kontrol Dağılımı &amp; Eşik</h2>
+                <button type="button" id="btnRocCSV" class="btn btn-outline btn-sm">CSV İndir</button>
+              </div>
+              <div class="canvas-wrap">
+                <canvas id="distCanvas" width="440" height="360" aria-label="Kontrol ve hasta biyobelirteç dağılımı"></canvas>
+              </div>
+              <p class="caption">Mavi histogram sağlıklı kontrolleri, kırmızı histogram hastaları, dikey kesikli çizgi mevcut eşiği gösterir.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Seçili Eşikte 2×2 Karışıklık Matrisi &amp; Tanısal Metrikler</h2>
+            </div>
+            <div class="cm-layout">
+              <div class="cm-grid" id="cmGrid"></div>
+              <div class="diag-stats" id="diagStats"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- MODULE 3: SCHOENFELD SAMPLE SIZE & POWER                         -->
+    <!-- ================================================================ -->
+    <section id="panePower" class="module-pane hidden">
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="card">
+            <div class="card-head">
+              <h2>1. Klinik Çalışma Tasarımı</h2>
+            </div>
+            <div class="mode-switch">
+              <button type="button" id="pwrModeSurv" class="seg-btn active">Sağkalım (Schoenfeld)</button>
+              <button type="button" id="pwrModeCont" class="seg-btn">Sürekli (Cohen's d)</button>
+            </div>
+
+            <div class="form-stack">
+              <div class="slider-block" id="hrWrap">
+                <div class="slider-head">
+                  <label for="pwrHR">Beklenen Hazard Ratio (HR)</label>
+                  <strong id="pwrHRVal">0.65</strong>
+                </div>
+                <input type="range" id="pwrHR" min="0.30" max="0.95" step="0.01" value="0.65" />
+              </div>
+
+              <div class="slider-block hidden" id="dWrap">
+                <div class="slider-head">
+                  <label for="pwrD">Etki Büyüklüğü (Cohen's d)</label>
+                  <strong id="pwrDVal">0.50</strong>
+                </div>
+                <input type="range" id="pwrD" min="0.15" max="1.50" step="0.05" value="0.50" />
+              </div>
+
+              <div class="two-col">
+                <div class="field">
+                  <label for="pwrAlpha">Anlamlılık (α, Çift Yönlü)</label>
+                  <select id="pwrAlpha" class="select-full">
+                    <option value="0.01">0.01 (%99 Güven)</option>
+                    <option value="0.05" selected>0.05 (%95 Güven)</option>
+                    <option value="0.10">0.10 (%90 Güven)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pwrTarget">Hedef İstatistiksel Güç (1 − β)</label>
+                  <select id="pwrTarget" class="select-full">
+                    <option value="0.80" selected>0.80 (%80)</option>
+                    <option value="0.85">0.85 (%85)</option>
+                    <option value="0.90">0.90 (%90)</option>
+                    <option value="0.95">0.95 (%95)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="two-col">
+                <div class="field">
+                  <label for="pwrAlloc">Dağıtım Oranı (Tedavi / Kontrol)</label>
+                  <select id="pwrAlloc" class="select-full">
+                    <option value="1" selected>1 : 1 (Eşit)</option>
+                    <option value="2">2 : 1</option>
+                    <option value="3">3 : 1</option>
+                  </select>
+                </div>
+                <div class="field" id="eventRateWrap">
+                  <label for="pwrEventRate">Beklenen Olay Oranı (d/N)</label>
+                  <input type="number" id="pwrEventRate" min="0.10" max="1.00" step="0.05" value="0.70" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <section class="content">
+          <div class="kpi-grid">
+            <div class="kpi">
+              <span class="kpi-label" id="kpiPwrPrimaryLbl">Gereken Olay Sayısı (D)</span>
+              <strong class="kpi-val" id="kpiReqEvents">—</strong>
+              <span class="kpi-sub" id="kpiPwrPrimarySub">Schoenfeld (1983) formülü</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Toplam Gereken Hasta (N)</span>
+              <strong class="kpi-val" id="kpiTotalN">—</strong>
+              <span class="kpi-sub" id="kpiEventRateSub">Olay oranı: %70</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Tedavi Kolu (n₁)</span>
+              <strong class="kpi-val" id="kpiNTreat">—</strong>
+              <span class="kpi-sub" id="kpiAllocSub">Oran 1:1</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Kontrol Kolu (n₂)</span>
+              <strong class="kpi-val" id="kpiNCtrl">—</strong>
+              <span class="kpi-sub" id="kpiAlphaPowerSub">α = 0.05 · Güç = %80</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>İstatistiksel Güç (1 − β) vs. Toplam Örneklem Büyüklüğü (N)</h2>
+              <button type="button" id="btnPowerPNG" class="btn btn-outline btn-sm">PNG İndir</button>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="powerCanvas" width="880" height="360" aria-label="Örneklem büyüklüğüne göre istatistiksel güç eğrisi"></canvas>
+            </div>
+            <p class="caption">Dikey ve yatay kesikli çizgiler hedeflenen istatistiksel güce (%80–%95) ulaşmak için gereken minimum toplam hasta sayısını işaretler.</p>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>SurvLab · Kaplan–Meier (1958) · Greenwood Log-Log %95 GA · Mantel–Haenszel Log-Rank · Hanley–McNeil (1982) ROC/AUC · Schoenfeld (1983)</span>
+  </footer>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
